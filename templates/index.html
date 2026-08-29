@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en" >
+<head>
+  <meta charset="UTF-8">
+  <title>Spam Ham Detector</title>
+  <link rel="stylesheet" href="../static/css/style.css">
+
+</head>
+<body>
+<!-- partial:index.partial.html -->
+<div class="login-box">
+  <h2>Spam Ham Detector</h2>
+  <form>
+    <!-- FIX: Moved window.location to onclick and removed the href -->
+    <button type="button" id="training" onclick="window.location.href='/train'">
+      <span></span>
+      <span></span>
+      <span></span>
+      <span></span>
+       Train Model
+    </button>
+
+    <!-- Your second button is completely perfect! -->
+    <button type="button" onclick="window.location.href='/predict'">
+      <span></span>
+      <span></span>
+      <span></span>
+      <span></span>
+       SpamHam Detector
+    </button>
+  </form>
+ 
+  <footer class="footer">
+
+    <h4>Copyright &copy; <a style="color: #ffffff;" href = "https://github.com/farhank1212">Farhan Ahmad Khan</a></h4>
+
+  </footer>
+</div>
+<!-- partial -->
+  
+<!-- <script>
+  function myFunction() {
+    document.getElementById("training").innerHTML = "Prediction started";
+  }
+  </script> -->
+  
+</body>
+</html>
