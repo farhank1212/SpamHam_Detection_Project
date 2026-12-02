@@ -1,28 +1,30 @@
-from sklearn.metrics import (confusion_matrix, f1_score, precision_score,
-                             recall_score)
+from sklearn.metrics import (accuracy_score, confusion_matrix, f1_score,
+                             precision_score, recall_score)
 
+from src.constant.training_pipeline import POSITIVE_LABEL
 from src.entity.artifact_entity import ClassificationMetricArtifact
+
+_LABELS = [0, 1]  # 0 = ham, 1 = spam
 
 
 def calculate_metric(model, x, y) -> ClassificationMetricArtifact:
-    """
-    model: estimator
-    x: input feature
-    y: output feature
+    """Imbalance-aware metrics (spam is only ~21% of the data).
+
+    f1_score / precision_score / recall_score : the SPAM class (label 1)
+    macro_f1_score : ham-F1 and spam-F1 averaged with equal weight
+    micro_f1_score : pooled F1 -- for two classes this equals accuracy exactly
+    accuracy       : reported next to them to make that visible
+    confusion_matrix : {"tn", "fp", "fn", "tp"}
+    model: anything with .predict();  x: raw message texts;  y: 0/1 labels
     """
     yhat = model.predict(x)
-    classification_metric = ClassificationMetricArtifact(
-        f1_score=f1_score(y, yhat, average='weighted'),
-        recall_score=recall_score(y, yhat, average='weighted'),
-        precision_score=precision_score(y, yhat, average='weighted'),
+    tn, fp, fn, tp = confusion_matrix(y, yhat, labels=_LABELS).ravel()
+    return ClassificationMetricArtifact(
+        f1_score=float(f1_score(y, yhat, pos_label=POSITIVE_LABEL, zero_division=0)),
+        precision_score=float(precision_score(y, yhat, pos_label=POSITIVE_LABEL, zero_division=0)),
+        recall_score=float(recall_score(y, yhat, pos_label=POSITIVE_LABEL, zero_division=0)),
+        macro_f1_score=float(f1_score(y, yhat, labels=_LABELS, average="macro", zero_division=0)),
+        micro_f1_score=float(f1_score(y, yhat, labels=_LABELS, average="micro", zero_division=0)),
+        accuracy=float(accuracy_score(y, yhat)),
+        confusion_matrix={"tn": int(tn), "fp": int(fp), "fn": int(fn), "tp": int(tp)},
     )
-    return classification_metric
-
-
-def total_cost(y_true, y_pred):
-    """
-    This function takes y_ture, y_predicted, and prints Total cost due to misclassification
-    """
-    tn, fp, fn, tp = confusion_matrix(y_true, y_pred).ravel()
-    cost = 10 * fp + 500 * fn
-    return cost

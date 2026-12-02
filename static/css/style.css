@@ -113,3 +113,41 @@ body {
 
 
 /* popup */
+
+/* --- added: multi-line message box + error text --- */
+.login-box .user-box textarea {
+  width: 100%;
+  min-height: 120px;
+  padding: 10px 0;
+  font-size: 16px;
+  font-family: inherit;
+  color: #fff;
+  margin-bottom: 30px;
+  border: none;
+  border-bottom: 1px solid #fff;
+  outline: none;
+  background: transparent;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.login-box .user-box label {
+  pointer-events: none;
+}
+
+.login-box .user-box textarea:focus ~ label,
+.login-box .user-box textarea:valid ~ label {
+  top: -20px;
+  left: 0;
+  color: rgb(37, 185, 0);
+  font-size: 12px;
+}
+
+.error {
+  color: #ff8a80;
+  margin: 0 0 20px;
+}
+
+.login-box .button-row button + button {
+  margin-left: 10px;
+}

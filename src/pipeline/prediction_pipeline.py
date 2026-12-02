@@ -1,86 +1,50 @@
-from src.ml.model.s3_estimator import SpamhamDetector
-from src.logger import logging
-from src.entity.config_entity import DataTransformationConfig , ModelTrainerConfig
-from src.constant.training_pipeline import *
-from src.entity.config_entity import training_pipeline_config
-from src.entity.config_entity import Prediction_config, PredictionPipelineConfig
+import sys
+import threading
+from typing import List
 
-from src.entity.config_entity import DataTransformationConfig , ModelTrainerConfig
-from src.logger import logging
-from src.utils.main_utils import MainUtils
-
+from src.entity.config_entity import PredictionPipelineConfig
 from src.exception import SpamhamException
-import pandas as pd
-import numpy as np
-import sys
+from src.logger import logging
+from src.ml.model.s3_estimator import SpamhamDetector
 
-import logging
-import sys
-from pandas import DataFrame
-import pandas as pd
+# One detector for the whole process -> the model is downloaded ONCE, not on every request.
+_detector = None
+_lock = threading.Lock()
 
 
-
-        
-        
-    
+def _get_detector() -> SpamhamDetector:
+    global _detector
+    with _lock:
+        if _detector is None:
+            config = PredictionPipelineConfig()
+            _detector = SpamhamDetector(bucket_name=config.model_bucket_name, model_path=config.model_file_name)
+        return _detector
 
 
 class PredictionPipeline:
-    def __init__(self):
-        self.utils = MainUtils()
-        
-        
-    def get_trained_model(self):
-        """
-        method: get_trained_model
-        
-        objective: this method returns the best model which is pushed to s3 bucket. 
-
-      
-
-        Raises:
-            SpamhamException: 
-
-        Returns:
-            model: latest trained model from s3 bucket
-        """
+    def run_pipeline(self, input_data: List[str]):
+        """input_data: list of raw messages. Returns array of 0 (ham) / 1 (spam)."""
         try:
-            prediction_config = PredictionPipelineConfig()
-            model = SpamhamDetector(
-                bucket_name= prediction_config.model_bucket_name,
-                model_path= prediction_config.model_file_name
-            )
-                
-            return model
-                
+            texts = [t if isinstance(t, str) else "" for t in input_data]
+            if not any(t.strip() for t in texts):
+                raise ValueError("No text to classify.")
+            return _get_detector().predict(texts)
         except Exception as e:
             raise SpamhamException(e, sys) from e
-        
-    def run_pipeline(self, input_data:list):
-        
-        """
-        method: run_pipeline
-        
-        objective: run_pipeline method runs the whole prediction pipeline.
 
-        Raises:
-            SpamhamException: 
-        """
-        try:
-            model = self.get_trained_model()
-            prediction = model.predict(input_data)
-            return prediction
-            
-        except Exception as e:
-            raise SpamhamException(e, sys)
-            
-            
-        
-            
-        
+    @staticmethod
+    def preload() -> None:
+        """Download + unpickle the model now (called at app start-up)."""
+        detector = _get_detector()
+        with detector._lock:
+            if detector.loaded_model is None:
+                detector.loaded_model = detector.load_model()
+        logging.info("Prediction model is loaded and cached.")
 
- 
-        
-
-        
+    @staticmethod
+    def refresh() -> None:
+        """Forget the cached model (call after a new model was pushed)."""
+        global _detector
+        with _lock:
+            _detector = None
+        logging.info("Cached prediction model dropped; it reloads on the next request.")

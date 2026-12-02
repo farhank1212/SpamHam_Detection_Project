@@ -1,187 +1,79 @@
 import sys
-from typing import Tuple
-
-from pandas import DataFrame
-
+from typing import Dict, Optional
 
 from src.components.data_ingestion import DataIngestion
 from src.components.data_transformation import DataTransformation
 from src.components.data_validation import DataValidation
-from src.components.model_trainer import ModelTrainer
 from src.components.model_evaluation import ModelEvaluation
-
 from src.components.model_pusher import ModelPusher
-
+from src.components.model_trainer import ModelTrainer
+from src.entity.config_entity import (DataIngestionConfig,
+                                      DataTransformationConfig,
+                                      DataValidationConfig,
+                                      ModelEvaluationConfig, ModelPusherConfig,
+                                      ModelTrainerConfig,
+                                      TrainingPipelineConfig)
 from src.exception import SpamhamException
 from src.logger import logging
-from src.entity.artifact_entity import (DataIngestionArtifact,
-                                           DataTransformationArtifact,
-                                           DataValidationArtifact,
-                                           ModelEvaluationArtifact,
-                                           ModelTrainerArtifact)
-from src.entity.config_entity import (DataIngestionConfig,
-                                         DataTransformationConfig,
-                                         DataValidationConfig,
-                                         ModelEvaluationConfig,
-                                         ModelPusherConfig, ModelTrainerConfig)
-
 
 
 class TrainPipeline:
-    def __init__(self):
-        self.data_ingestion_config = DataIngestionConfig()
-        self.data_validation_config = DataValidationConfig()
-        self.data_transformation_config = DataTransformationConfig()
-        self.model_trainer_config = ModelTrainerConfig()
+    def __init__(self, pipeline_config: Optional[TrainingPipelineConfig] = None):
+        # A fresh config (=fresh timestamped artifact folder) for EVERY run.
+        self.pipeline_config = pipeline_config or TrainingPipelineConfig()
+        self.data_ingestion_config = DataIngestionConfig(self.pipeline_config)
+        self.data_validation_config = DataValidationConfig(self.pipeline_config)
+        self.data_transformation_config = DataTransformationConfig(self.pipeline_config)
+        self.model_trainer_config = ModelTrainerConfig(self.pipeline_config)
         self.model_evaluation_config = ModelEvaluationConfig()
         self.model_pusher_config = ModelPusherConfig()
-        
 
-    def start_data_ingestion(self) -> DataIngestionArtifact:
-        logging.info("Entered the start_data_ingestion method of TrainPipeline class")
-
+    def run_pipeline(self) -> Dict:
+        """Run all stages. Returns a summary dict (JSON friendly)."""
+        logging.info("Entered run_pipeline (artifacts: %s)", self.pipeline_config.artifact_dir)
         try:
-            logging.info("Getting the data from mongodb")
+            ingestion = DataIngestion(self.data_ingestion_config).initiate_data_ingestion()
 
-            data_ingestion = DataIngestion(data_ingestion_config=self.data_ingestion_config)
-            data_ingestion_artifact = data_ingestion.initiate_data_ingestion()
-            
+            validation = DataValidation(ingestion, self.data_validation_config).initiate_data_validation()
+            if not validation.validation_status:  # STOP here instead of crashing later on None
+                raise ValueError(f"Data validation failed ({validation.message}); see {validation.report_file_path}")
 
-            logging.info("Got the train_set and test_set from mongodb")
+            transformation = DataTransformation(
+                ingestion, validation, self.data_transformation_config
+            ).initiate_data_transformation()
 
-            logging.info(
-                "Exited the start_data_ingestion method of TrainPipeline class"
-            )
+            trainer = ModelTrainer(transformation, self.model_trainer_config).initiate_model_trainer()
 
-            return data_ingestion_artifact
+            evaluation = ModelEvaluation(self.model_evaluation_config, transformation, trainer).initiate_model_evaluation()
 
-        except Exception as e:
-            raise SpamhamException(e, sys) from e
+            pushed, storage = False, None
+            if evaluation.is_model_accepted:
+                storage = ModelPusher(trainer, self.model_pusher_config).initiate_model_pusher().storage_report
+                pushed = True
+            else:
+                logging.info("Model not accepted; the production model stays in place.")
 
-    
-    def start_data_validation(self,data_ingestion_artifact:DataIngestionArtifact) -> DataValidationArtifact:
-        logging.info("Entered the start_data_validation method of TrainPipeline class")
-
-        try:
-            data_validation = DataValidation(
-                data_ingestion_artifact=data_ingestion_artifact,
-                data_validation_config=self.data_validation_config
-            )
-
-            data_validation_artifact = data_validation.initiate_data_validation()
-
-            logging.info("Performed the data validation operation")
-
-            logging.info(
-                "Exited the start_data_validation method of TrainPipeline class"
-            )
-
-            return data_validation_artifact
-
-        except Exception as e:
-            raise SpamhamException(e, sys) from e
-
-    
-    def start_data_transformation(self,
-                                  data_ingestion_artifact: DataIngestionArtifact,
-                                  data_validation_artifact: DataValidationArtifact) -> DataTransformationArtifact:
-        logging.info(
-            "Entered the start_data_transformation method of TrainPipeline class"
-        )
-
-        try:
-            data_transformation = DataTransformation(
-                data_ingestion_artifact=data_ingestion_artifact,
-                data_validation_artifact=data_validation_artifact,
-                data_tranasformation_config=self.data_transformation_config
-            )
-            
-            data_transformation_artifact = data_transformation.initiate_data_transformation()
-            return data_transformation_artifact
-
-            
-
-        except Exception as e:
-            raise SpamhamException(e, sys) from e
-
-    
-
-    
-    def start_model_trainer(self,data_transformation_artifact: DataTransformationArtifact) -> ModelTrainerArtifact:
-        logging.info("Entered the start_model_trainer method of TrainPipeline class")
-
-        try:
-            model_trainer = ModelTrainer(data_transformation_artifact=data_transformation_artifact,
-                                         model_trainer_config=self.model_trainer_config
-                                         )
-            model_trainer_artifact = model_trainer.initiate_model_trainer()
-            return model_trainer_artifact
-
-        except Exception as e:
-            raise SpamhamException(e, sys) from e
-        
-    def start_model_evaluation(
-        self,
-        data_ingestion_artifact: DataIngestionArtifact,
-        model_trainer_artifact: ModelTrainerArtifact,
-        data_transformation_artifact: DataTransformationArtifact
-    ) -> ModelEvaluationArtifact:
-        try:
-            model_evaluation = ModelEvaluation(
-                model_eval_config=self.model_evaluation_config,
-                data_ingestion_artifact=data_ingestion_artifact,
-                model_trainer_artifact=model_trainer_artifact,
-                data_transformation_artifact= data_transformation_artifact
-            )
-            model_evaluation_artifact = model_evaluation.initiate_model_evaluation()
-            return model_evaluation_artifact
-        except Exception as e:
-            raise SpamhamException(e, sys)
-
-    def start_model_pusher(self, model_trainer_artifact: ModelTrainerArtifact):
-        """
-        """
-        try:
-            model_pusher = ModelPusher(
-                model_trainer_artifact=model_trainer_artifact,
-                model_pusher_config=self.model_pusher_config,
-            )
-            model_pusher_artifact = model_pusher.initiate_model_pusher()
-            return model_pusher_artifact
-        except Exception as e:
-            raise SpamhamException(e, sys)
-
-    def run_pipeline(self) -> None:
-        logging.info("Entered the run_pipeline method of TrainPipeline class")
-
-        try:
-            data_ingestion_artifact = self.start_data_ingestion()
-            data_validation_artifact = self.start_data_validation(
-                data_ingestion_artifact = data_ingestion_artifact
-            )
-            data_transformation_artifact = self.start_data_transformation(
-                data_ingestion_artifact=data_ingestion_artifact,
-                data_validation_artifact=data_validation_artifact
-            )
-            
-            model_trainer_artifact = self.start_model_trainer(data_transformation_artifact= data_transformation_artifact)
-            logging.info("model trained successfully")
-            
-            
-            model_evaluation_artifact = self.start_model_evaluation(
-            data_ingestion_artifact=data_ingestion_artifact,
-            model_trainer_artifact=model_trainer_artifact,
-            data_transformation_artifact= data_transformation_artifact
-            )
-            if not model_evaluation_artifact.is_model_accepted:
-                logging.info(f"Model not accepted.")
-                return None
-            model_pusher_artifact = self.start_model_pusher(
-                model_trainer_artifact=model_trainer_artifact
-            )
-
-
-            logging.info("Exited the run_pipeline method of TrainPipeline class")
-
+            summary = {
+                "data_source": ingestion.data_source,  # "mongo" or "csv"
+                "model": trainer.best_model_name,
+                "cv_f1": trainer.cv_f1_score,
+                "cv_macro_f1": trainer.cv_scores.get("f1_macro"),
+                "test_f1": evaluation.trained_model_metric_artifact.f1_score,
+                "test_precision": evaluation.trained_model_metric_artifact.precision_score,
+                "test_recall": evaluation.trained_model_metric_artifact.recall_score,
+                "test_macro_f1": evaluation.trained_model_metric_artifact.macro_f1_score,
+                "test_micro_f1": evaluation.trained_model_metric_artifact.micro_f1_score,
+                "test_accuracy": evaluation.trained_model_metric_artifact.accuracy,
+                "test_confusion_matrix": evaluation.trained_model_metric_artifact.confusion_matrix,
+                "production_f1": (None if evaluation.best_model_metric_artifact is None
+                                  else evaluation.best_model_metric_artifact.f1_score),
+                "f1_improvement": evaluation.f1_improvement,
+                "accepted": evaluation.is_model_accepted,
+                "pushed": pushed,
+                "storage": storage,  # e.g. {"local": True, "s3": True, "s3_error": None}
+                "artifact_dir": self.pipeline_config.artifact_dir,
+            }
+            logging.info("Training pipeline finished: %s", summary)
+            return summary
         except Exception as e:
             raise SpamhamException(e, sys) from e

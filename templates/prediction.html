@@ -1,54 +1,37 @@
 <!DOCTYPE html>
-<html lang="en" >
+<html lang="en">
 <head>
   <meta charset="UTF-8">
-  <title>Spamham_prediction</title>
-  <link rel="stylesheet" href="../static/css/style.css">
-
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spam Ham Detector</title>
+  <link rel="stylesheet" href="/static/css/style.css">
 </head>
 <body>
-<!-- partial:index.partial.html -->
 <div class="login-box">
-  {%if context is true%}
-    <div class = "prediction">
-        <p  >The text is: <strong> 
-          {%if prediction==0%}
-           <b>Ham</b>
-           {%else%}
-           <b>Spam</b>
-           {%endif%}
-        </strong> </p>
+  {% if context %}
+    <div class="prediction">
+      <p>The text is: <strong>{% if prediction == 0 %}Ham{% else %}Spam{% endif %}</strong></p>
     </div>
-    <div class = "button" >
-      <button onclick="window.open('/')" >  Go Back to Home </button>
-  </div>
-  
-
+    <div class="button-row">
+      <button type="button" onclick="window.location.href='/predict'">Check another</button>
+      <button type="button" onclick="window.location.href='/'">Home</button>
+    </div>
   {% else %}
-  <h2>Spam Ham Detector</h2>
-  <form method="POST" action= "/predict">
-    <div class="user-box">
-      <input type="text" id="input_text" name="input_text" required="">
-      <label>text</label>
-    </div>
-    
-    <div class = "button" >
-        <button type="submit" > Predict</button>
-    </div>
+    <h2>Spam Ham Detector</h2>
+    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
+    <form method="POST" action="/predict">
+      <div class="user-box">
+        {# textarea instead of a one-line input: emails are multi-line and long #}
+        <textarea id="input_text" name="input_text" rows="5" maxlength="20000" required></textarea>
+        <label for="input_text">text</label>
+      </div>
+      <button type="submit">Predict</button>
+    </form>
+  {% endif %}
 
-    {%endif%}
-
-
-
-  </form>
   <footer class="footer">
-
-    <h4>Copyright &copy; <a style="color: #ffffff;" href = "https://github.com/farhank1212">Farhan Ahmad Khan</a></h4>
-  
+    <h4>Copyright &copy; <a style="color: #ffffff;" href="https://github.com/farhank1212">Farhan Ahmad Khan</a></h4>
   </footer>
 </div>
-<!-- partial -->
-
-  
 </body>
 </html>

@@ -1,3 +1,6 @@
 columns:
-  - Message: Object
-  - Label: Object
+  Message: object
+  Label: object
+allowed_labels:
+  - ham
+  - spam

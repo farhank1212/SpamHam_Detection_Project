@@ -1,129 +1,143 @@
+import hashlib
+import os
 import sys
 from typing import Tuple
-import os
-import numpy as np
-from pandas import DataFrame
-from sklearn.model_selection import train_test_split
 
-from src.constant.database import DATABASE_NAME, COLLECTION_NAME
-from src.entity.config_entity import DataIngestionConfig
-from src.entity.artifact_entity import DataIngestionArtifact
-from src.exception import SpamhamException
+import pandas as pd
+
+from src.constant.env_variable import CSV_DATA_PATH_ENV_KEY, DATA_SOURCE_ENV_KEY
+from src.constant.training_pipeline import (FEATURE_COLUMN, LABEL_MAPPING,
+                                            MIN_MESSAGE_CHARS, TARGET_COLUMN)
 from src.data_access.spamham_data import SpamhamData
+from src.entity.artifact_entity import DataIngestionArtifact
+from src.entity.config_entity import DataIngestionConfig
 from src.exception import SpamhamException
 from src.logger import logging
-from src.utils.main_utils import MainUtils
+
+
+DEFAULT_CSV_DATA_PATH = os.path.join("notebooks", "spamham.csv")
 
 
 class DataIngestion:
-    def __init__(self, data_ingestion_config:DataIngestionConfig = DataIngestionConfig()):
-        
-        self.data_ingestion_config = data_ingestion_config
-        self.utils = MainUtils()
+    def __init__(self, data_ingestion_config: DataIngestionConfig):
+        self.config = data_ingestion_config
+        self.data_source = "mongo"  # set by load_raw_dataframe()
 
+    # ------------------------------------------------------------ cleaning
+    @staticmethod
+    def clean_dataframe(df: pd.DataFrame) -> pd.DataFrame:
+        """Keep the two needed columns, normalise labels, drop bad / duplicate rows."""
+        missing = {FEATURE_COLUMN, TARGET_COLUMN} - set(df.columns)
+        if missing:
+            raise ValueError(f"Collection is missing required columns: {sorted(missing)} (got {list(df.columns)})")
 
+        n_start = len(df)
+        df = df[[FEATURE_COLUMN, TARGET_COLUMN]].dropna()
+        df[FEATURE_COLUMN] = df[FEATURE_COLUMN].astype(str).str.strip()
+        df[TARGET_COLUMN] = df[TARGET_COLUMN].astype(str).str.strip().str.lower()
+        df = df[df[FEATURE_COLUMN].str.len() >= MIN_MESSAGE_CHARS]
+        df = df[df[TARGET_COLUMN].isin(LABEL_MAPPING)]
 
+        # The same text with two different labels is ambiguous: drop it entirely.
+        label_count = df.groupby(FEATURE_COLUMN)[TARGET_COLUMN].transform("nunique")
+        n_conflict = int((label_count > 1).sum())
+        df = df[label_count == 1]
+        df = df.drop_duplicates(subset=[FEATURE_COLUMN]).reset_index(drop=True)
 
-    
-    
-    def split_data_as_train_test(self,dataframe: DataFrame) -> Tuple[DataFrame, DataFrame]:
+        logging.info(
+            "Cleaning: %d rows in, %d rows kept (%d had conflicting labels)", n_start, len(df), n_conflict
+        )
+        return df
+
+    # --------------------------------------------------------------- split
+    @staticmethod
+    def _bucket(text: str, salt: str) -> int:
+        digest = hashlib.sha1(f"{salt}|{text}".encode("utf-8")).hexdigest()
+        return int(digest[:8], 16) % 10_000
+
+    def split_data_as_train_test(self, dataframe: pd.DataFrame) -> Tuple[pd.DataFrame, pd.DataFrame]:
+        """Deterministic split: a message always lands on the same side, run after run.
+
+        That keeps the test set stable when the collection grows, so the S3 model
+        (trained earlier) has never seen the rows the new model is compared on.
         """
-        Method Name :   split_data_as_train_test
-        Description :   This method splits the dataframe into train set and test set based on split ratio 
-        
-        Output      :   Folder is created in s3 bucket
-        On Failure  :   Write an exception log and then raise an exception
-        
-        Version     :   1.2
-        Revisions   :   moved setup to cloud
-        """
-        logging.info("Entered split_data_as_train_test method of Data_Ingestion class")
+        threshold = int(self.config.test_size * 10_000)
+        is_test = dataframe[FEATURE_COLUMN].map(lambda t: self._bucket(t, self.config.split_salt) < threshold)
+        train_set, test_set = dataframe[~is_test], dataframe[is_test]
+        if train_set.empty or test_set.empty:
+            raise ValueError(f"Split produced an empty set (train={len(train_set)}, test={len(test_set)})")
 
+        os.makedirs(self.config.ingested_data_dir, exist_ok=True)
+        train_set.to_csv(self.config.training_file_path, index=False, header=True)
+        test_set.to_csv(self.config.testing_file_path, index=False, header=True)
+        logging.info(
+            "Split: train=%d (spam %.1f%%), test=%d (spam %.1f%%)",
+            len(train_set), 100 * (train_set[TARGET_COLUMN] == "spam").mean(),
+            len(test_set), 100 * (test_set[TARGET_COLUMN] == "spam").mean(),
+        )
+        return train_set, test_set
+
+    # ---------------------------------------------------------- feature store
+    # ----------------------------------------------------------- data source
+    def _read_mongo(self) -> pd.DataFrame:
+        logging.info("Exporting data from MongoDB collection %s", self.config.collection_name)
+        return SpamhamData().export_collection_as_dataframe(collection_name=self.config.collection_name)
+
+    @staticmethod
+    def _read_csv() -> pd.DataFrame:
+        path = os.getenv(CSV_DATA_PATH_ENV_KEY) or DEFAULT_CSV_DATA_PATH
+        if not os.path.isfile(path):
+            raise FileNotFoundError(f"CSV data file not found: {path}. Set {CSV_DATA_PATH_ENV_KEY} in .env.")
+        logging.info("Reading data from CSV file %s", path)
+        return pd.read_csv(path, keep_default_na=False)  # keep texts like "NA" / "null" as text
+
+    def load_raw_dataframe(self) -> pd.DataFrame:
+        """DATA_SOURCE = mongo (default) | csv | auto.
+
+        mongo -> MongoDB only; any error stops the run
+        csv   -> the CSV file only, MongoDB is never contacted
+        auto  -> MongoDB first; if it cannot be reached, fall back to the CSV (logged as a warning)
+        """
+        source = (os.getenv(DATA_SOURCE_ENV_KEY) or "mongo").strip().lower()
+        if source == "csv":
+            self.data_source = "csv"
+            return self._read_csv()
+        if source == "mongo":
+            self.data_source = "mongo"
+            return self._read_mongo()
+        if source == "auto":
+            try:
+                self.data_source = "mongo"
+                return self._read_mongo()
+            except Exception as e:
+                logging.warning("MongoDB is unavailable (%s); falling back to the CSV file.", str(e)[:200])
+                self.data_source = "csv"
+                return self._read_csv()
+        raise ValueError(f"{DATA_SOURCE_ENV_KEY} must be 'mongo', 'csv' or 'auto', got {source!r}")
+
+    def export_data_into_feature_store(self) -> pd.DataFrame:
         try:
-            train_set, test_set = train_test_split(dataframe, test_size=self.data_ingestion_config.train_test_split_ratio)
-
-            logging.info("Performed train test split on the dataframe")
-
-            logging.info(
-                "Exited split_data_as_train_test method of Data_Ingestion class"
-            )
-            
-            ingested_data_dir = self.data_ingestion_config.ingested_data_dir
-            
-            os.makedirs(ingested_data_dir,exist_ok=True)
-            train_set.to_csv(self.data_ingestion_config.training_file_path,index=False,header=True)
-            logging.info("Training data has been saved")
-            test_set.to_csv(self.data_ingestion_config.testing_file_path,index=False,header=True)
-            logging.info("Test data has been saved")
-
+            dataframe = self.load_raw_dataframe()
+            if dataframe.empty:
+                raise ValueError(f"The {self.data_source} data source returned no rows.")
+            logging.info("Exported dataframe shape: %s", dataframe.shape)
+            os.makedirs(os.path.dirname(self.config.feature_store_file_path), exist_ok=True)
+            dataframe.to_csv(self.config.feature_store_file_path, index=False, header=True)
+            return dataframe
         except Exception as e:
             raise SpamhamException(e, sys) from e
 
-
-    
-        
-    def export_data_into_feature_store(self)->DataFrame:
-        """
-        Method Name :   export_data_into_feature_store
-        Description :   This method reads data from mongodb and saves it into artifacts. 
-        
-        Output      :   dataset is returned as a DataFrame
-        On Failure  :   Write an exception log and then raise an exception
-        
-        Version     :   0.1
-       
-        """
-        try:
-            logging.info(f"Exporting data from mongodb")
-            customer_data = SpamhamData()
-            customer_dataframe = customer_data.export_collection_as_dataframe(
-                collection_name=COLLECTION_NAME
-            )
-           
-            logging.info(f"Shape of dataframe: {customer_dataframe.shape}")
-            feature_store_file_path  = self.data_ingestion_config.feature_store_file_path
-            dir_path = os.path.dirname(feature_store_file_path)
-            os.makedirs(dir_path,exist_ok=True)
-            logging.info(f"Saving exported data into feature store file path: {feature_store_file_path}")
-            customer_dataframe.to_csv(feature_store_file_path,index=False,header=True)
-            return customer_dataframe
-
-        except Exception as e:
-            raise SpamhamException(e,sys)
-
     def initiate_data_ingestion(self) -> DataIngestionArtifact:
-        """
-        Method Name :   initiate_data_ingestion
-        Description :   This method initiates the data ingestion components of training pipeline 
-        
-        Output      :   train set and test set are returned as the artifacts of data ingestion components
-        On Failure  :   Write an exception log and then raise an exception
-        
-        Version     :   1.2
-        Revisions   :   moved setup to cloud
-        """
-        logging.info("Entered initiate_data_ingestion method of Data_Ingestion class")
-
+        logging.info("Entered initiate_data_ingestion")
         try:
-            dataframe = self.export_data_into_feature_store()
-
-            logging.info("Got the data from mongodb")
-
+            dataframe = self.clean_dataframe(self.export_data_into_feature_store())
             self.split_data_as_train_test(dataframe)
-
-            logging.info("Performed train test split on the dataset")
-
-            logging.info(
-                "Exited initiate_data_ingestion method of Data_Ingestion class"
+            artifact = DataIngestionArtifact(
+                trained_file_path=self.config.training_file_path,
+                test_file_path=self.config.testing_file_path,
+                data_source=self.data_source,
             )
-            
-            data_ingestion_artifact = DataIngestionArtifact(
-                trained_file_path=self.data_ingestion_config.training_file_path,
-                test_file_path=self.data_ingestion_config.testing_file_path
-            )
-
-            logging.info(f"Data ingestion artifact: {data_ingestion_artifact}")
-            return data_ingestion_artifact
-
+            logging.info("Data ingestion artifact: %s", artifact)
+            return artifact
         except Exception as e:
             raise SpamhamException(e, sys) from e
