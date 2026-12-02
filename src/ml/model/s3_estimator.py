@@ -1,68 +1,75 @@
-from src.cloud_storage.aws_storage import SimpleStorageService
-from src.exception import SpamhamException
-from src.ml.model.estimator import SpamhamDetectionModel
+import os
 import sys
-from pandas import DataFrame
+import threading
+from typing import Optional
 
+from src.cloud_storage.aws_storage import SimpleStorageService
+from src.cloud_storage.dual_storage import DualStorageService
+from src.cloud_storage.local_storage import LocalStorageService
+from src.constant.env_variable import STORAGE_BACKEND_ENV_KEY
+from src.exception import SpamhamException
+from src.logger import logging
+
+
+def make_storage():
+    """STORAGE_BACKEND = both (default) | s3 | local
+
+    both  -> AWS S3 and a local folder; falls back to the folder if S3 is unavailable
+    s3    -> AWS S3 only
+    local -> local folder only (no AWS at all)
+    """
+    backend = (os.getenv(STORAGE_BACKEND_ENV_KEY) or "both").strip().lower()
+    if backend == "both":
+        # lambda: the class is looked up when called, so S3 problems surface lazily
+        return DualStorageService(s3_factory=lambda: SimpleStorageService(), local=LocalStorageService())
+    if backend == "s3":
+        return SimpleStorageService()
+    if backend == "local":
+        return LocalStorageService()
+    raise ValueError(f"{STORAGE_BACKEND_ENV_KEY} must be 'both', 's3' or 'local', got {backend!r}")
 
 
 class SpamhamDetector:
-    """
-    This class is used to save and retrieve src model in s3 bucket and to do prediction
+    """Save / load the trained sklearn Pipeline (S3, local folder, or both) and predict with it.
+
+    The model is downloaded ONCE and cached on the instance.
     """
 
-    def __init__(self,bucket_name,model_path,):
-        """
-        :param bucket_name: Name of your model bucket
-        :param model_path: Location of your model in bucket
-        """
+    def __init__(self, bucket_name: str, model_path: str):
         self.bucket_name = bucket_name
-        self.s3 = SimpleStorageService()
+        self.s3 = make_storage()
         self.model_path = model_path
-        self.loaded_model:SpamhamDetectionModel=None
+        self.loaded_model = None
+        self._lock = threading.Lock()
 
+    def is_model_present(self, model_path: Optional[str] = None) -> bool:
+        """True / False only when S3 actually answered.
 
-    def is_model_present(self,model_path):
+        Real errors (bad credentials, network, wrong region) now PROPAGATE.
+        Before, they were swallowed and treated as 'no model yet', which made
+        the pipeline accept - and overwrite production with - any new model.
+        """
+        return self.s3.s3_key_path_available(bucket_name=self.bucket_name, s3_key=model_path or self.model_path)
+
+    def load_model(self):
+        logging.info("Loading model %s from bucket %s", self.model_path, self.bucket_name)
+        return self.s3.load_model(self.model_path, bucket_name=self.bucket_name)
+
+    def save_model(self, from_file: str, remove: bool = False) -> dict:
+        """Returns a small report, e.g. {"local": True, "s3": False, "s3_error": "..."}."""
         try:
-            return self.s3.s3_key_path_available(bucket_name=self.bucket_name, s3_key=model_path)
+            report = self.s3.upload_file(from_file, to_filename=self.model_path, bucket_name=self.bucket_name, remove=remove)
+            return report if isinstance(report, dict) else {"saved": True}
         except Exception as e:
-            print(e)
-            return False
+            raise SpamhamException(e, sys) from e  # was: raise (e, sys)  -> TypeError
 
-    def load_model(self,)->SpamhamDetectionModel:
-        """
-        Load the model from the model_path
-        :return:
-        """
-
-        return self.s3.load_model(self.model_path,bucket_name=self.bucket_name)
-
-    def save_model(self,from_file,remove:bool=False)->None:
-        """
-        Save the model to the model_path
-        :param from_file: Your local system model path
-        :param remove: By default it is false that mean you will have your model locally available in your system folder
-        :return:
-        """
-        
+    def predict(self, texts):
+        """texts: list / Series of raw messages -> array of 0 (ham) / 1 (spam)."""
         try:
-            self.s3.upload_file(from_file,
-                                to_filename=self.model_path,
-                                bucket_name=self.bucket_name,
-                                remove=remove
-                                )
+            with self._lock:
+                if self.loaded_model is None:
+                    self.loaded_model = self.load_model()
+                model = self.loaded_model
+            return model.predict(texts)
         except Exception as e:
-            raise (e, sys)
-
-
-    def predict(self,dataframe:DataFrame):
-        """
-        :param dataframe:
-        :return:
-        """
-        try:
-            if self.loaded_model is None:
-                self.loaded_model = self.load_model()
-            return self.loaded_model.predict(dataframe)
-        except Exception as e:
-            raise SpamhamException(e,sys)
+            raise SpamhamException(e, sys) from e

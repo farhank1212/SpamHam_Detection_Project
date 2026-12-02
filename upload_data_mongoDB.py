@@ -1,31 +1,44 @@
-import pandas as pd
-from pymongo import MongoClient
-import os
-from dotenv import load_dotenv
+"""Load notebooks/spamham.csv into MongoDB.
 
-# Load the .env file! 
+    python upload_data_mongoDB.py            # refuses if the collection already has data
+    python upload_data_mongoDB.py --replace  # empties the collection first (safe to re-run)
+"""
+import argparse
+import os
+from pathlib import Path
+
+import pandas as pd
+from dotenv import load_dotenv
+from pymongo import MongoClient
+
+from src.constant.database import COLLECTION_NAME, DATABASE_NAME
+from src.constant.env_variable import MONGODB_URL_KEY
+
 load_dotenv()
 
-# 1. Connect to your MongoDB cluster 
-connection_string = os.getenv("MONGODB_URL_KEY")  # Load from environment variable
-client = MongoClient(connection_string)
+parser = argparse.ArgumentParser()
+parser.add_argument("--csv", default=str(Path("notebooks") / "spamham.csv"))
+parser.add_argument("--replace", action="store_true", help="delete existing documents before inserting")
+args = parser.parse_args()
 
-# Safety check: Prevent PyMongo from defaulting to localhost if the variable is missing
+# BUG FIX: used to read an env var literally named "MONGODB_URL_KEY"; the app reads MONGO_DB_URL.
+connection_string = os.getenv(MONGODB_URL_KEY)
 if not connection_string:
-    raise ValueError("Could not find MONGODB_URL_KEY. Please check your .env file!")
+    raise ValueError(f"Environment variable {MONGODB_URL_KEY} is not set. Check your .env file.")
 
-# 2. Create (or connect to) a database and collection
-db = client["SpamHam_Detection"]    # Name of your database
-collection = db["EmailSMS_data"]   # Name of your collection
+collection = MongoClient(connection_string)[DATABASE_NAME][COLLECTION_NAME]
 
-# 3. Read the CSV file
-csv_file_path = 'notebooks\\spamham.csv'
-df = pd.read_csv(csv_file_path)
+existing = collection.count_documents({})
+if existing and not args.replace:
+    raise SystemExit(
+        f"{DATABASE_NAME}.{COLLECTION_NAME} already holds {existing} documents. "
+        "Re-running would duplicate every row (and leak duplicates across train/test). Use --replace."
+    )
 
-# 4. Convert the CSV data to a dictionary format MongoDB understands
-data_dict = df.to_dict("records")
+df = pd.read_csv(args.csv, keep_default_na=False)
+df = df.drop_duplicates(subset=["Message"]).reset_index(drop=True)
 
-# 5. Insert the data into MongoDB
-collection.insert_many(data_dict)
-
-print(f"Successfully uploaded {len(data_dict)} records to MongoDB!")
+if args.replace:
+    collection.delete_many({})
+collection.insert_many(df.to_dict("records"))
+print(f"Uploaded {len(df)} unique records to {DATABASE_NAME}.{COLLECTION_NAME}")

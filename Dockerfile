@@ -1,25 +1,28 @@
-FROM python:3.8.5-slim-buster
+FROM python:3.11-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONPATH=/app \
+    APP_HOST=0.0.0.0 \
+    APP_PORT=5001
 
 WORKDIR /app
 
-COPY . /app
+# Dependencies first: this layer is cached until requirements.txt changes.
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 
-ARG AWS_ACCESS_KEY_ID
+COPY . .
 
-ARG AWS_SECRET_ACCESS_KEY
+# No secrets are baked into the image. Pass them at run time:
+#   docker run -d -p 5001:5001 --env-file .env.docker spamham
+# (.env.docker: KEY=value lines WITHOUT quotes - Docker keeps quotes literally)
+# On EC2 prefer an IAM role and leave the AWS_* variables out entirely.
+RUN useradd --create-home appuser && mkdir -p /app/logs /app/artifact /app/model_store && chown -R appuser /app
+USER appuser
 
-ARG AWS_DEFAULT_REGION
+EXPOSE 5001
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s \
+  CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/health', timeout=4)" || exit 1
 
-ARG MONGO_DB_URL 
-
-ENV AWS_ACCESS_KEY_ID $AWS_ACCESS_KEY_ID
-
-ENV AWS_SECRET_ACCESS_KEY $AWS_SECRET_ACCESS_KEY
-
-ENV AWS_DEFAULT_REGION $AWS_DEFAULT_REGION
-
-ENV MONGO_DB_URL $MONGO_DB_URL
-
-RUN pip install -r requirements.txt
-
-CMD ["python3", "app.py"]
+CMD ["python", "app.py"]
