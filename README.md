@@ -9,6 +9,12 @@ macro F1 0.977 — using a TF-IDF + LinearSVC pipeline that trains in about two 
 
 ---
 
+## Screenshots
+
+| Home | Result |
+|---|---|
+| ![Home](docs/screenshots/home.jpg) | ![Spam result](docs/screenshots/result-spam.jpg) |
+
 ## Results
 
 Dataset: about 10,000 SMS and email messages combined (10,162 rows, 10,151 after cleaning; about 79% ham, 21% spam).
