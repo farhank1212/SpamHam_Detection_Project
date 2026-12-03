@@ -64,13 +64,13 @@ async def predict(request: Request, input_text: str = Form("")):
     if not text:
         return _page(request, status_code=400, error="Enter a message to classify.")
     if len(text) > MAX_INPUT_CHARS:
-        return _page(request, status_code=400, error=f"Messages are limited to {MAX_INPUT_CHARS:,} characters.")
+        return _page(request, status_code=400, error=f"Messages are limited to {MAX_INPUT_CHARS:,} characters.", text=text)
     try:
         prediction = await run_in_threadpool(PredictionPipeline().run_pipeline, [text])
     except Exception:
         logging.exception("Prediction failed")  # details stay in the log, not in the browser
-        return _page(request, status_code=500, error="The classifier is unavailable right now. Try again later.")
-    return _page(request, context=True, prediction=int(prediction[0]))
+        return _page(request, status_code=500, error="The classifier is unavailable right now. Try again later.", text=text)
+    return _page(request, context=True, prediction=int(prediction[0]), text=text)  # text: shown on the result slip
 
 
 @app.post("/train")

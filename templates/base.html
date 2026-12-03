@@ -1,0 +1,41 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#18213a">
+  <title>{% block title %}Spam or ham?{% endblock %}</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%2318213a'/%3E%3Crect x='10' y='18' width='44' height='30' rx='3' fill='%23eef1f7' transform='rotate(-6 32 32)'/%3E%3Crect x='20' y='26' width='26' height='14' rx='2' fill='none' stroke='%23d3263f' stroke-width='3' transform='rotate(-6 32 32)'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/static/css/style.css">
+</head>
+<body>
+  {# Ink texture used by the stamp: rough edges and a few worn spots. Defined once, referenced from CSS. #}
+  <svg class="defs" width="0" height="0" aria-hidden="true" focusable="false">
+    <filter id="ink" x="-5%" y="-5%" width="110%" height="110%">
+      <feTurbulence type="fractalNoise" baseFrequency="0.9" numOctaves="2" seed="4" result="grain"/>
+      <feDisplacementMap in="SourceGraphic" in2="grain" scale="3" xChannelSelector="R" yChannelSelector="G" result="rough"/>
+      <feTurbulence type="fractalNoise" baseFrequency="0.05 0.45" numOctaves="3" seed="9" result="blot"/>
+      <feColorMatrix in="blot" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  4 0 0 0 -0.7" result="wear"/>
+      <feComposite in="rough" in2="wear" operator="in"/>
+    </filter>
+  </svg>
+
+  <a class="skip" href="#main">Skip to content</a>
+
+  <header class="topbar">
+    <a class="brand" href="/" aria-label="Spam or ham, home">spam<span class="brand__slash">/</span>ham</a>
+    <a class="topbar__link" href="https://github.com/farhank1212/SpamHam_Detection_Project" target="_blank" rel="noopener">GitHub</a>
+  </header>
+
+  <main id="main" class="stage">
+    {% block content %}{% endblock %}
+  </main>
+
+  <footer class="footer">
+    <p>Copyright &copy; <a href="https://github.com/farhank1212">Farhan Ahmad Khan</a></p>
+  </footer>
+
+  <script src="/static/js/app.js" defer></script>
+</body>
+</html>

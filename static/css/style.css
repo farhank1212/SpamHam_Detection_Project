@@ -1,153 +1,641 @@
-html {
-  height: 100%;
-}
-body {
-  margin:0;
-  padding:0;
-  font-family: sans-serif;
-  background: linear-gradient(to bottom, rgba(255, 0, 0, 0.1) 0%, rgba(2, 73, 0, 0.5) 75%, rgb(0, 49, 2) 100%), url("/static/images/spam.jpg");
+/* =====================================================================
+   Spam / Ham - an inspection desk.
+   Your message is a paper slip; the verdict is a rubber stamp.
+   The stamp is the one big motion on the page. Everything else is calm.
+   ===================================================================== */
 
+:root {
+  /* desk and paper */
+  --desk-1: #18213a;
+  --desk-2: #0e1428;
+  --desk-glow: rgba(96, 126, 205, 0.26);
+  --paper: #eef1f7;
+  --ink: #1a2744;
+  --ink-soft: #52618a;
+  --rule: rgba(26, 39, 68, 0.14);
+  /* text on the desk */
+  --on-desk: #e8edf9;
+  --on-desk-soft: #a9b5d4;
+  /* the only saturated colours: stamp inks, and the focus ring */
+  --spam: #d3263f;
+  --ham: #0d8a6a;
+  --focus: #f2b134;
+
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", sans-serif;
+  --font-display: "Bahnschrift", "Franklin Gothic Medium", "Arial Narrow", "Helvetica Neue", Arial, sans-serif;
+  --font-slip: "Cascadia Mono", "SFMono-Regular", Consolas, "Liberation Mono", "Courier New", monospace;
+
+  --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --stamp-delay: 0.35s; /* templates override this inline */
+  --line: 1.75rem; /* height of one ruled line on a slip */
+  --page: min(100% - 2.5rem, 70rem);
 }
 
-.login-box {
-  position: absolute;
-  top: 50%;
-  left: 50%;
-  width: 400px;
-  padding: 40px;
-  transform: translate(-50%, -50%);
-  background: rgba(0, 126, 10, 0.281);
+*,
+*::before,
+*::after {
   box-sizing: border-box;
-  box-shadow: 0 15px 25px rgb(0, 39, 0);
-  border-radius: 10px;
 }
 
-.login-box h2 {
-  margin: 0 0 30px;
-  padding: 0;
-  color: rgb(0, 255, 13);
-  text-align: center;
+html {
+  -webkit-text-size-adjust: 100%;
 }
 
-.login-box .user-box {
-  position: relative;
+/* The stamp starts oversized and flies in. Without this, that start frame widens
+   mobile pages (the browser zooms out and keeps the extra width). `clip`, not `hidden`:
+   Chrome's mobile viewport ignores `hidden` here. */
+html,
+body {
+  overflow-x: clip;
 }
 
-.login-box .user-box input {
-  width: 100%;
-  padding: 10px 0;
-  font-size: 16px;
-  color: #fff;
-  margin-bottom: 30px;
-  border: none;
-  border-bottom: 1px solid #fff;
-  outline: none;
-  background: transparent;
+body {
+  margin: 0;
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-ui);
+  font-size: 1rem;
+  line-height: 1.55;
+  color: var(--on-desk);
+  background:
+    radial-gradient(900px 560px at 78% -8%, var(--desk-glow), transparent 62%),
+    linear-gradient(165deg, var(--desk-1), var(--desk-2));
+  background-attachment: fixed;
 }
-.login-box .user-box label {
+
+.defs {
   position: absolute;
-  top:0;
-  left: 0;
-  padding: 10px 0;
-  font-size: 16px;
-  color: rgb(37, 185, 0);
-  pointer-events: none;
-  transition: .5s;
-}
-
-.login-box .user-box input:focus ~ label,
-.login-box .user-box input:valid ~ label {
-  top: -20px;
-  left: 0;
-  color: rgb(37, 185, 0);
-  font-size: 12px;
-}
-
-.login-box button {
-  position: relative;
-  display: inline-block;
-  padding: 10px 20px; 
-  background:rgb(37, 185, 0);
-  color: #ffffff;
-  font-size: 16px;
-  border-color: #51ff00;
-  text-decoration: none;
-  text-transform: uppercase;
+  width: 0;
+  height: 0;
   overflow: hidden;
-  transition: .5s;
-  margin-top: 40px;
-  letter-spacing: 4px
 }
 
-.login-box button:hover {
-  background:rgb(25, 126, 0);
-  color: #fff;
-  border-radius: 5px;
-  border-color: rgb(0, 253, 0);
-  box-shadow: 0 0 5px rgb(37, 185, 0),
-              0 0 25px rgb(37, 185, 0),
-              0 0 50px rgb(37, 185, 0),
-              0 0 100px rgb(37, 185, 0);
+/* keyboard focus is always visible */
+:where(a, button):focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 3px;
 }
 
-.login-box button span {
+.skip {
   position: absolute;
-  display: block;
+  left: 1rem;
+  top: -4rem;
+  padding: 0.6rem 1rem;
+  background: var(--paper);
+  color: var(--ink);
+  border-radius: 0.3rem;
+  z-index: 10;
+}
+.skip:focus {
+  top: 1rem;
 }
 
+/* ---------- page frame ------------------------------------------------ */
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  width: var(--page);
+  margin-inline: auto;
+  padding-block: 1.25rem;
+}
 
+.brand {
+  font: 800 1.5rem/1 var(--font-display);
+  letter-spacing: 0.01em;
+  color: var(--on-desk);
+  text-decoration: none;
+}
+.brand__slash {
+  margin-inline: 0.08em;
+  font-weight: 400;
+  color: var(--on-desk-soft);
+}
 
+.topbar__link {
+  padding: 0.4rem 0.1rem;
+  color: var(--on-desk-soft);
+  text-decoration: none;
+  border-bottom: 1px solid transparent;
+  transition: color 0.15s, border-color 0.15s;
+}
+.topbar__link:hover {
+  color: var(--on-desk);
+  border-bottom-color: currentColor;
+}
+
+.stage {
+  flex: 1;
+  width: var(--page);
+  margin-inline: auto;
+  padding-block: clamp(1.25rem, 4vw, 3.5rem) 3rem;
+}
+
+/* home page only: centre the hero between header and footer */
+.stage:has(> .hero) {
+  display: grid;
+  align-content: center;
+  padding-bottom: 5rem;
+}
 
 .footer {
-  padding: 3rem 0rem;
-  color: rgba(255, 255, 255, 0.39);
-  font-family: 'Courier New', Courier, monospace;
+  width: var(--page);
+  margin-inline: auto;
+  padding-block: 1.25rem 1.75rem;
+  border-top: 1px solid rgba(232, 237, 249, 0.12);
+  color: var(--on-desk-soft);
+  font-size: 0.9rem;
+}
+.footer p {
+  margin: 0;
+}
+.footer a {
+  color: var(--on-desk);
 }
 
-.prediction {
-  color: rgb(9, 255, 0);
-  font-size: 30px;
-  font-family: 'Gill Sans', 'Gill Sans MT', Calibri, 'Trebuchet MS', sans-serif;
-  padding: 0rem 3rem;
+/* ---------- buttons and links ----------------------------------------- */
+.btn {
+  --lift: 4px;
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.6rem;
+  min-height: 3rem;
+  padding: 0.7rem 1.5rem;
+  border: 0;
+  border-radius: 0.35rem;
+  background: var(--paper);
+  color: var(--ink);
+  font: 700 1rem/1 var(--font-ui);
+  text-decoration: none;
+  cursor: pointer;
+  box-shadow: 0 var(--lift) 0 #94a1c2, 0 calc(var(--lift) + 8px) 16px rgba(0, 0, 0, 0.35);
+  transition: transform 0.12s var(--ease-out), box-shadow 0.12s var(--ease-out);
+  -webkit-tap-highlight-color: transparent;
 }
-
-
-/* popup */
-
-/* --- added: multi-line message box + error text --- */
-.login-box .user-box textarea {
-  width: 100%;
-  min-height: 120px;
-  padding: 10px 0;
-  font-size: 16px;
-  font-family: inherit;
-  color: #fff;
-  margin-bottom: 30px;
-  border: none;
-  border-bottom: 1px solid #fff;
-  outline: none;
-  background: transparent;
-  resize: vertical;
-  box-sizing: border-box;
+.btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 calc(var(--lift) + 1px) 0 #94a1c2, 0 calc(var(--lift) + 10px) 18px rgba(0, 0, 0, 0.38);
 }
-
-.login-box .user-box label {
+/* pressed: the button sinks to the desk like a stamp pad */
+.btn:active {
+  transform: translateY(calc(var(--lift) - 1px));
+  box-shadow: 0 1px 0 #94a1c2, 0 3px 6px rgba(0, 0, 0, 0.35);
+}
+.btn[aria-disabled="true"] {
   pointer-events: none;
+  transform: translateY(calc(var(--lift) - 1px));
+  box-shadow: 0 1px 0 #94a1c2, 0 3px 6px rgba(0, 0, 0, 0.35);
 }
 
-.login-box .user-box textarea:focus ~ label,
-.login-box .user-box textarea:valid ~ label {
-  top: -20px;
-  left: 0;
-  color: rgb(37, 185, 0);
-  font-size: 12px;
+.btn--ghost {
+  background: transparent;
+  color: var(--on-desk);
+  box-shadow: inset 0 0 0 1.5px rgba(232, 237, 249, 0.45);
+}
+.btn--ghost:hover {
+  background: rgba(232, 237, 249, 0.08);
+  box-shadow: inset 0 0 0 1.5px rgba(232, 237, 249, 0.8);
+}
+.btn--ghost:active {
+  transform: translateY(1px);
+  box-shadow: inset 0 0 0 1.5px rgba(232, 237, 249, 0.8);
 }
 
-.error {
-  color: #ff8a80;
-  margin: 0 0 20px;
+.btn__spinner {
+  display: none;
+  width: 1rem;
+  height: 1rem;
+  border: 2px solid currentColor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  animation: spin 0.7s linear infinite;
+}
+.is-loading .btn__spinner {
+  display: inline-block;
 }
 
-.login-box .button-row button + button {
-  margin-left: 10px;
+.link {
+  color: var(--on-desk);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.3em;
+}
+.link:hover {
+  text-decoration-thickness: 2px;
+}
+
+/* ---------- message slip ---------------------------------------------- */
+.slip {
+  position: relative;
+  border-radius: 3px;
+  background: var(--paper);
+  color: var(--ink);
+  transform: rotate(var(--tilt, 0deg));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 2px 3px rgba(0, 0, 0, 0.25),
+    0 18px 40px -8px rgba(0, 0, 0, 0.55);
+}
+/* paper grain */
+.slip::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0.07;
+  mix-blend-mode: multiply;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .6 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.slip__text,
+.slip__field {
+  font: 1rem/var(--line) var(--font-slip);
+  color: var(--ink);
+  /* ruled lines, one per text line */
+  background-image: repeating-linear-gradient(
+    to bottom,
+    transparent 0,
+    transparent calc(var(--line) - 1px),
+    var(--rule) calc(var(--line) - 1px),
+    var(--rule) var(--line)
+  );
+  background-attachment: local;
+}
+
+.slip__text {
+  position: relative;
+  margin: 0;
+  min-height: calc(var(--line) * 3); /* short messages still sit on a few ruled lines */
+  max-height: calc(var(--line) * 8);
+  overflow: hidden;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.slip__text--long {
+  -webkit-mask-image: linear-gradient(#000 70%, transparent);
+  mask-image: linear-gradient(#000 70%, transparent);
+}
+.slip__text--empty {
+  color: var(--ink-soft);
+}
+
+/* ---------- the stamp -------------------------------------------------- */
+.stamp {
+  --r: -9deg;
+  position: absolute;
+  right: 1.1rem;
+  bottom: 0.5rem;
+  color: var(--spam);
+  opacity: 0.94;
+  mix-blend-mode: multiply;
+  pointer-events: none;
+  transform: rotate(var(--r));
+  animation: slam 0.72s var(--ease-out) var(--stamp-delay, 0.35s) backwards;
+  will-change: transform, opacity;
+}
+.stamp--spam {
+  --r: -9deg;
+  color: var(--spam);
+}
+.stamp--ham {
+  --r: 6deg;
+  color: var(--ham);
+}
+
+.stamp__face {
+  display: block;
+  padding: 0.04em 0.4em 0.1em;
+  border: 0.09em solid currentColor;
+  border-radius: 0.16em;
+  outline: 0.035em solid currentColor;
+  outline-offset: 0.07em;
+  font: 800 clamp(2.4rem, 9vw, 4.4rem) / 1 var(--font-display);
+  letter-spacing: 0.07em;
+  text-transform: uppercase;
+  filter: url(#ink); /* rough edges and worn ink */
+}
+
+/* The stamp lands: arrives large and tilted, squashes on impact, settles. */
+@keyframes slam {
+  0% {
+    opacity: 0;
+    transform: rotate(calc(var(--r) - 16deg)) scale(2.8);
+  }
+  52% {
+    opacity: 0.97;
+    transform: rotate(var(--r)) scale(0.9);
+  }
+  70% {
+    transform: rotate(var(--r)) scale(1.04);
+  }
+  100% {
+    opacity: 0.94;
+    transform: rotate(var(--r)) scale(1);
+  }
+}
+
+/* The slip takes the hit the moment the stamp touches it. */
+@keyframes thud {
+  0%,
+  100% {
+    transform: rotate(var(--tilt, 0deg)) translateY(0);
+  }
+  35% {
+    transform: rotate(var(--tilt, 0deg)) translateY(4px);
+  }
+}
+
+@keyframes slip-in {
+  from {
+    opacity: 0;
+    transform: translateY(-28px) rotate(calc(var(--tilt, 0deg) - 3deg));
+  }
+}
+
+/* ---------- home ------------------------------------------------------- */
+.hero {
+  display: grid;
+  gap: clamp(2rem, 5vw, 4rem);
+  align-items: center;
+}
+@media (min-width: 56rem) {
+  .hero {
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+  }
+}
+
+.hero__title {
+  margin: 0;
+  max-width: 10ch;
+  font: 800 clamp(3rem, 9vw, 6rem) / 0.92 var(--font-display);
+  letter-spacing: -0.005em;
+}
+.hero__lede {
+  margin: 1.4rem 0 2rem;
+  max-width: 34rem;
+  font-size: 1.125rem;
+  color: var(--on-desk-soft);
+}
+.hero__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1.5rem;
+}
+
+.hero__slip {
+  justify-self: center;
+  width: min(100%, 34rem);
+}
+.slip--hero .slip__text {
+  font-size: 1.15rem;
+}
+.slip--hero .stamp__face {
+  font-size: clamp(2.6rem, 9vw, 5.4rem);
+}
+.slip--hero {
+  --tilt: -2deg;
+  --line: 2rem;
+  padding: 1.7rem 1.8rem 6.2rem;
+  animation:
+    slip-in 0.7s var(--ease-out) backwards,
+    thud 0.3s ease-out calc(var(--stamp-delay) + 0.37s);
+}
+
+/* ---------- check page ------------------------------------------------- */
+.check-page {
+  max-width: 40rem;
+}
+.page-title {
+  margin: 0;
+  font: 800 clamp(2.4rem, 6vw, 3.6rem) / 1 var(--font-display);
+}
+.page-lede {
+  margin: 0.75rem 0 1.75rem;
+  color: var(--on-desk-soft);
+}
+
+.alert {
+  margin: 0 0 1.25rem;
+  padding: 0.8rem 1rem;
+  border-left: 4px solid var(--spam);
+  border-radius: 2px;
+  background: rgba(211, 38, 63, 0.16);
+  color: #ffdadf;
+  animation: nudge 0.45s var(--ease-out);
+}
+@keyframes nudge {
+  20% {
+    transform: translateX(-6px);
+  }
+  50% {
+    transform: translateX(4px);
+  }
+  80% {
+    transform: translateX(-2px);
+  }
+}
+
+.slip--form {
+  --tilt: -0.35deg;
+  padding: 1.1rem 1.4rem 0.9rem;
+  overflow: hidden;
+  transition: transform 0.35s var(--ease-out), box-shadow 0.35s var(--ease-out);
+}
+/* focus lands on the whole slip: it straightens and lifts */
+.slip--form:focus-within {
+  --tilt: 0deg;
+  outline: 2px solid var(--focus);
+  outline-offset: 4px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.7),
+    0 3px 4px rgba(0, 0, 0, 0.25),
+    0 26px 50px -10px rgba(0, 0, 0, 0.6);
+}
+
+.slip__label {
+  display: block;
+  margin: 0 0 0.4rem;
+  font: 600 0.95rem/1.3 var(--font-ui);
+  color: var(--ink-soft);
+}
+
+.slip__field {
+  display: block;
+  width: 100%;
+  min-height: calc(var(--line) * 7);
+  padding: 0;
+  border: 0;
+  outline: 0; /* the slip itself shows focus (see :focus-within) */
+  border-radius: 0;
+  resize: vertical;
+  background-color: transparent;
+}
+.slip__field::placeholder {
+  color: #7a88aa;
+}
+
+.slip__bar {
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem 1rem;
+  margin-top: 0.5rem;
+  padding-top: 0.6rem;
+  border-top: 1px dashed rgba(26, 39, 68, 0.3);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.chip {
+  padding: 0.35rem 0.8rem;
+  border: 1px solid rgba(26, 39, 68, 0.35);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font: 600 0.85rem/1.2 var(--font-ui);
+  cursor: pointer;
+  transition: background 0.15s, transform 0.1s;
+}
+.chip:hover {
+  background: rgba(26, 39, 68, 0.08);
+}
+.chip:active {
+  transform: translateY(1px);
+}
+.chip:focus-visible {
+  outline-color: var(--ink);
+}
+
+.counter {
+  font-size: 0.85rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink-soft);
+}
+.counter.is-near {
+  color: #8f5a00;
+}
+.counter.is-full {
+  color: var(--spam);
+  font-weight: 700;
+}
+
+.form-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1rem 1.25rem;
+  margin-top: 1.75rem;
+}
+.hint {
+  color: var(--on-desk-soft);
+  font-size: 0.9rem;
+}
+
+/* While the server works, a light sweeps over the slip. */
+.slip--form::after {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto 0;
+  height: 40%;
+  pointer-events: none;
+  opacity: 0;
+  background: linear-gradient(to bottom, transparent, rgba(242, 177, 52, 0.4) 70%, transparent);
+  transform: translateY(-100%);
+}
+.is-loading .slip--form::after {
+  opacity: 1;
+  animation: scan 1.1s linear infinite;
+}
+@keyframes scan {
+  to {
+    transform: translateY(260%);
+  }
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* ---------- result ----------------------------------------------------- */
+.result {
+  display: grid;
+  gap: 2.25rem;
+  max-width: 42rem;
+}
+
+.slip--result {
+  --tilt: -0.8deg;
+  max-width: 38rem;
+  padding: 1.3rem 1.5rem 5.6rem;
+  animation: thud 0.3s ease-out calc(var(--stamp-delay) + 0.37s);
+}
+
+.verdict {
+  animation: fade 0.5s ease-out calc(var(--stamp-delay) + 0.65s) backwards;
+}
+.verdict__title {
+  margin: 0 0 0.6rem;
+  font: 800 clamp(2rem, 5.5vw, 3rem) / 1.05 var(--font-display);
+}
+.verdict__note {
+  margin: 0;
+  max-width: 34rem;
+  color: var(--on-desk-soft);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1rem;
+  animation: fade 0.5s ease-out calc(var(--stamp-delay) + 0.85s) backwards;
+}
+
+@keyframes fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- small screens ---------------------------------------------- */
+@media (max-width: 34rem) {
+  .slip--form {
+    padding-inline: 1rem;
+  }
+  .slip--result,
+  .slip--hero {
+    padding-bottom: 4.8rem;
+  }
+  .stamp {
+    right: 0.7rem;
+  }
+}
+
+/* ---------- reduced motion: show the final state, no movement ---------- */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+  .is-loading .slip--form::after {
+    animation: none;
+    opacity: 0;
+  }
+  .btn__spinner {
+    animation: none;
+  }
 }

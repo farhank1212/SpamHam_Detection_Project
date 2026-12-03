@@ -1,37 +1,58 @@
-<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Spam Ham Detector</title>
-  <link rel="stylesheet" href="/static/css/style.css">
-</head>
-<body>
-<div class="login-box">
-  {% if context %}
-    <div class="prediction">
-      <p>The text is: <strong>{% if prediction == 0 %}Ham{% else %}Spam{% endif %}</strong></p>
-    </div>
-    <div class="button-row">
-      <button type="button" onclick="window.location.href='/predict'">Check another</button>
-      <button type="button" onclick="window.location.href='/'">Home</button>
-    </div>
-  {% else %}
-    <h2>Spam Ham Detector</h2>
-    {% if error %}<p class="error" role="alert">{{ error }}</p>{% endif %}
-    <form method="POST" action="/predict">
-      <div class="user-box">
-        {# textarea instead of a one-line input: emails are multi-line and long #}
-        <textarea id="input_text" name="input_text" rows="5" maxlength="20000" required></textarea>
-        <label for="input_text">text</label>
-      </div>
-      <button type="submit">Predict</button>
-    </form>
-  {% endif %}
+{% extends "base.html" %}
+{% block title %}{% if context %}Result: {{ 'spam' if prediction != 0 else 'ham' }}{% else %}Check a message{% endif %}{% endblock %}
 
-  <footer class="footer">
-    <h4>Copyright &copy; <a style="color: #ffffff;" href="https://github.com/farhank1212">Farhan Ahmad Khan</a></h4>
-  </footer>
-</div>
-</body>
-</html>
+{% block content %}
+{% if context %}
+  {% set is_spam = prediction != 0 %}
+  {% set kind = 'spam' if is_spam else 'ham' %}
+  <section class="result result--{{ kind }}" style="--stamp-delay: .35s">
+    <article class="slip slip--result" aria-label="The message you checked">
+      {% if text %}<p class="slip__text{% if text|length > 420 %} slip__text--long{% endif %}">{{ text|truncate(700, true, '…') }}</p>
+      {% else %}<p class="slip__text slip__text--empty">(Message text not shown)</p>{% endif %}
+      <div class="stamp stamp--{{ kind }}" aria-hidden="true"><span class="stamp__face">{{ 'Spam' if is_spam else 'Ham' }}</span></div>
+    </article>
+
+    <div class="verdict">
+      <h1 class="verdict__title">{% if is_spam %}This looks like spam.{% else %}This looks like a normal message.{% endif %}</h1>
+      <p class="verdict__note">
+        {% if is_spam %}Don't open its links, call its numbers or reply to it.{% else %}It doesn't resemble the spam this model learned from.{% endif %}
+        A statistical model made this call, so it can be wrong. Use your own judgement too.
+      </p>
+    </div>
+
+    <div class="actions">
+      <a class="btn" href="/predict">Check another message</a>
+      <a class="btn btn--ghost" href="/">Home</a>
+    </div>
+  </section>
+{% else %}
+  <section class="check-page">
+    <h1 class="page-title">Check a message</h1>
+    <p class="page-lede">Paste the text of an SMS or an email.</p>
+
+    {% if error %}<p class="alert" role="alert">{{ error }}</p>{% endif %}
+
+    <form class="check" method="post" action="/predict">
+      <div class="slip slip--form">
+        <label class="slip__label" for="input_text">Message</label>
+        <textarea class="slip__field" id="input_text" name="input_text" rows="7" maxlength="20000" required autofocus placeholder="Paste the message here">{{ text or '' }}</textarea>
+        <div class="slip__bar">
+          <div class="chips">
+            <button class="chip" type="button" data-example="spam">Use a spam example</button>
+            <button class="chip" type="button" data-example="ham">Use a normal message</button>
+          </div>
+          <span class="counter" data-counter>0 / 20,000</span>
+        </div>
+      </div>
+
+      <div class="form-actions">
+        <button class="btn" type="submit">
+          <span class="btn__spinner" aria-hidden="true"></span>
+          <span class="btn__label">Check message</span>
+        </button>
+        <span class="hint">Ctrl + Enter also works</span>
+      </div>
+    </form>
+  </section>
+{% endif %}
+{% endblock %}
