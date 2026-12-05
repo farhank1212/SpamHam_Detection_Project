@@ -142,3 +142,19 @@ better production model is already in S3. Use `STORAGE_BACKEND=local` until S3 w
 local model exists, `both` keeps working even while S3 is denied (the local copy is the baseline).
 
 Tests: 24 pass.
+
+---
+
+## Update 4: MongoDB and AWS S3 are the main path
+
+- **Defaults:** `DATA_SOURCE=auto` (MongoDB first, CSV only if MongoDB fails) and `STORAGE_BACKEND=both`
+  (S3 main store, local folder as fallback). Strict modes remain: `mongo`, `s3`.
+- **Fallbacks are visible:** `/train` reports `data_source`, `data_fallback_reason`, `s3_state` and `storage`.
+- **S3 is never overwritten blindly:** if S3 could not be checked during the comparison with the production
+  model, the run saves locally and leaves S3 untouched.
+- **Empty S3 + existing local model:** the local model is copied to S3 (seeding), even if the new model is not better.
+- **GaussianNB is back in the benchmark** (dense step, 5,000-word vocabulary), next to MultinomialNB, LinearSVC and
+  LogisticRegression. It ranks last (CV spam F1 0.739).
+- **`check_connections.py`:** verifies MongoDB Atlas and AWS S3 (bucket, region, list/put/get permissions) and prints the fix for each FAIL.
+
+Tests: 28 pass.

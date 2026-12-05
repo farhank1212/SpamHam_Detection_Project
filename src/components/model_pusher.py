@@ -13,10 +13,14 @@ class ModelPusher:
         self.config = model_pusher_config
         self.detector = SpamhamDetector(bucket_name=self.config.bucket_name, model_path=self.config.s3_model_key_path)
 
-    def initiate_model_pusher(self) -> ModelPusherArtifact:
+    def seed_s3_from_local(self) -> dict:
+        """The new model was not better, but S3 is empty and a local model exists: publish that one."""
+        return self.detector.seed_s3_from_local()
+
+    def initiate_model_pusher(self, allow_s3: bool = True) -> ModelPusherArtifact:
         logging.info("Saving model (key %s, bucket %s)", self.config.s3_model_key_path, self.config.bucket_name)
         try:
-            report = self.detector.save_model(from_file=self.model_trainer_artifact.trained_model_file_path)
+            report = self.detector.save_model(from_file=self.model_trainer_artifact.trained_model_file_path, allow_s3=allow_s3)
             if report.get("s3") is False:
                 logging.warning("Model is NOT in S3 (%s); the local copy is in use.", report.get("s3_error"))
             return ModelPusherArtifact(

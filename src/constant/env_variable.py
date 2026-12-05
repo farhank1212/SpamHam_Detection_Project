@@ -6,5 +6,5 @@ AWS_DEFAULT_REGION = "AWS_DEFAULT_REGION"
 TRAIN_API_TOKEN_ENV_KEY = "TRAIN_API_TOKEN"
 STORAGE_BACKEND_ENV_KEY = "STORAGE_BACKEND"      # "both" (default) | "s3" | "local"
 LOCAL_MODEL_DIR_ENV_KEY = "LOCAL_MODEL_DIR"      # folder for the local copy (default: model_store)
-DATA_SOURCE_ENV_KEY = "DATA_SOURCE"              # "mongo" (default) | "csv" | "auto" (MongoDB, then CSV)
+DATA_SOURCE_ENV_KEY = "DATA_SOURCE"              # "auto" (default: MongoDB, CSV only as fallback) | "mongo" | "csv"
 CSV_DATA_PATH_ENV_KEY = "CSV_DATA_PATH"          # CSV used when DATA_SOURCE is csv/auto (default: notebooks/spamham.csv)

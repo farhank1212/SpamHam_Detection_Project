@@ -48,13 +48,19 @@ class TrainPipeline:
 
             pushed, storage = False, None
             if evaluation.is_model_accepted:
-                storage = ModelPusher(trainer, self.model_pusher_config).initiate_model_pusher().storage_report
+                # S3 is only written when this run could see what is in it (see dual_storage.py)
+                allow_s3 = evaluation.s3_state != "unreachable"
+                storage = ModelPusher(trainer, self.model_pusher_config).initiate_model_pusher(allow_s3=allow_s3).storage_report
                 pushed = True
             else:
                 logging.info("Model not accepted; the production model stays in place.")
+                if evaluation.s3_state == "absent":  # S3 reachable but empty, a local model exists
+                    seeding = ModelPusher(trainer, self.model_pusher_config).seed_s3_from_local()
+                    storage = {"seeded_s3_from_local": seeding["seeded"], "s3_error": seeding["s3_error"]}
 
             summary = {
                 "data_source": ingestion.data_source,  # "mongo" or "csv"
+                "data_fallback_reason": ingestion.data_fallback_reason,  # None unless MongoDB failed
                 "model": trainer.best_model_name,
                 "cv_f1": trainer.cv_f1_score,
                 "cv_macro_f1": trainer.cv_scores.get("f1_macro"),
@@ -70,6 +76,7 @@ class TrainPipeline:
                 "f1_improvement": evaluation.f1_improvement,
                 "accepted": evaluation.is_model_accepted,
                 "pushed": pushed,
+                "s3_state": evaluation.s3_state,  # what S3 looked like during the comparison
                 "storage": storage,  # e.g. {"local": True, "s3": True, "s3_error": None}
                 "artifact_dir": self.pipeline_config.artifact_dir,
             }

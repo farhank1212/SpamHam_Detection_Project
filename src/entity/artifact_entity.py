@@ -7,6 +7,7 @@ class DataIngestionArtifact:
     trained_file_path: str
     test_file_path: str
     data_source: str = "mongo"  # "mongo" or "csv" (what this run really read)
+    data_fallback_reason: Optional[str] = None  # why MongoDB was not used, if the CSV fallback kicked in
 
 
 @dataclass
@@ -58,6 +59,7 @@ class ModelEvaluationArtifact:
     trained_model_path: str
     trained_model_metric_artifact: ClassificationMetricArtifact
     best_model_metric_artifact: Optional[ClassificationMetricArtifact]
+    s3_state: str = "not_used"  # present | absent | unreachable | not_used (what S3 looked like during the comparison)
 
 
 @dataclass

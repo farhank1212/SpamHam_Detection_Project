@@ -28,11 +28,14 @@ class ModelEvaluation:
         self.data_transformation_artifact = data_transformation_artifact
         self.model_trainer_artifact = model_trainer_artifact
         self.utils = MainUtils()
+        self.s3_state = "not_used"
 
     def get_best_model(self) -> Optional[SpamhamDetector]:
         detector = SpamhamDetector(bucket_name=self.config.bucket_name, model_path=self.config.s3_model_key_path)
-        # Raises on real S3 errors; returns False only when the key truly is absent.
-        return detector if detector.is_model_present() else None
+        # s3 mode: real S3 errors raise.  both mode: S3 first, local fallback, S3 state is recorded.
+        present = detector.is_model_present()
+        self.s3_state = detector.s3_status
+        return detector if present else None
 
     def initiate_model_evaluation(self) -> ModelEvaluationArtifact:
         logging.info("Entered initiate_model_evaluation")
@@ -67,6 +70,7 @@ class ModelEvaluation:
                 trained_model_path=self.model_trainer_artifact.trained_model_file_path,
                 trained_model_metric_artifact=trained_metric,
                 best_model_metric_artifact=best_metric,
+                s3_state=self.s3_state,
             )
         except Exception as e:
             raise SpamhamException(e, sys) from e

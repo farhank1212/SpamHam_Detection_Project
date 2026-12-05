@@ -43,25 +43,41 @@ class SpamhamDetector:
         self._lock = threading.Lock()
 
     def is_model_present(self, model_path: Optional[str] = None) -> bool:
-        """True / False only when S3 actually answered.
+        """Is there a model to compare against?
 
-        Real errors (bad credentials, network, wrong region) now PROPAGATE.
-        Before, they were swallowed and treated as 'no model yet', which made
-        the pipeline accept - and overwrite production with - any new model.
+        s3    : S3 errors propagate (strict: a failed check never means "no model").
+        local : the local folder.
+        both  : S3 first, then the local folder; if S3 cannot be checked, see `s3_status`.
         """
         return self.s3.s3_key_path_available(bucket_name=self.bucket_name, s3_key=model_path or self.model_path)
+
+    @property
+    def s3_status(self) -> str:
+        """'present' | 'absent' | 'unreachable' (both-mode, after is_model_present) or 'not_used'."""
+        return getattr(self.s3, "last_s3_status", "not_used")
 
     def load_model(self):
         logging.info("Loading model %s from bucket %s", self.model_path, self.bucket_name)
         return self.s3.load_model(self.model_path, bucket_name=self.bucket_name)
 
-    def save_model(self, from_file: str, remove: bool = False) -> dict:
-        """Returns a small report, e.g. {"local": True, "s3": False, "s3_error": "..."}."""
+    def save_model(self, from_file: str, remove: bool = False, allow_s3: bool = True) -> dict:
+        """Returns a small report, e.g. {"local": True, "s3": False, "s3_error": "..."}.
+
+        allow_s3=False (both-mode only) saves locally and leaves S3 untouched.
+        """
         try:
-            report = self.s3.upload_file(from_file, to_filename=self.model_path, bucket_name=self.bucket_name, remove=remove)
+            extra = {"allow_s3": False} if (not allow_s3 and isinstance(self.s3, DualStorageService)) else {}
+            report = self.s3.upload_file(from_file, to_filename=self.model_path, bucket_name=self.bucket_name,
+                                         remove=remove, **extra)
             return report if isinstance(report, dict) else {"saved": True}
         except Exception as e:
             raise SpamhamException(e, sys) from e  # was: raise (e, sys)  -> TypeError
+
+    def seed_s3_from_local(self) -> dict:
+        """both-mode only: publish the local model to an EMPTY S3. Otherwise a no-op."""
+        if isinstance(self.s3, DualStorageService):
+            return self.s3.seed_s3_from_local(self.model_path, self.bucket_name)
+        return {"seeded": False, "s3_error": None}
 
     def predict(self, texts):
         """texts: list / Series of raw messages -> array of 0 (ham) / 1 (spam)."""

@@ -26,8 +26,10 @@ vectorizer:
   sublinear_tf: true
   max_features: 100000
 
-# Every model here accepts SPARSE input. (GaussianNB was removed: it needs dense
-# arrays, which meant a multi-GB matrix and a very large pickled model.)
+# The benchmark: MultinomialNB, GaussianNB, LinearSVC and LogisticRegression.
+# All but GaussianNB read SPARSE matrices directly. GaussianNB needs dense arrays, so it is
+# given a small vocabulary (`vectorizer` override) and a `dense: true` step; otherwise its
+# training matrix would be many GB.
 model_selection:
   module_0:
     class: MultinomialNB
@@ -35,13 +37,21 @@ model_selection:
     search_param_grid:
       alpha: [0.01, 0.03, 0.1, 0.3, 1.0]
   module_1:
+    class: GaussianNB
+    module: sklearn.naive_bayes
+    dense: true
+    vectorizer:
+      max_features: 5000
+    search_param_grid:
+      var_smoothing: [0.000464, 0.006096, 0.059096]
+  module_2:
     class: LinearSVC
     module: sklearn.svm
     search_param_grid:
       C: [0.1, 0.3, 1.0, 3.0, 10.0]
       class_weight: [null, balanced]
       max_iter: [5000]
-  module_2:
+  module_3:
     class: LogisticRegression
     module: sklearn.linear_model
     search_param_grid:

@@ -22,6 +22,7 @@ class DataIngestion:
     def __init__(self, data_ingestion_config: DataIngestionConfig):
         self.config = data_ingestion_config
         self.data_source = "mongo"  # set by load_raw_dataframe()
+        self.data_fallback_reason = None
 
     # ------------------------------------------------------------ cleaning
     @staticmethod
@@ -92,13 +93,14 @@ class DataIngestion:
         return pd.read_csv(path, keep_default_na=False)  # keep texts like "NA" / "null" as text
 
     def load_raw_dataframe(self) -> pd.DataFrame:
-        """DATA_SOURCE = mongo (default) | csv | auto.
+        """DATA_SOURCE = auto (default) | mongo | csv.
 
+        auto  -> MongoDB first; only if it cannot be reached, fall back to the CSV
+                 (logged as a warning and reported in the result as data_fallback_reason)
         mongo -> MongoDB only; any error stops the run
         csv   -> the CSV file only, MongoDB is never contacted
-        auto  -> MongoDB first; if it cannot be reached, fall back to the CSV (logged as a warning)
         """
-        source = (os.getenv(DATA_SOURCE_ENV_KEY) or "mongo").strip().lower()
+        source = (os.getenv(DATA_SOURCE_ENV_KEY) or "auto").strip().lower()
         if source == "csv":
             self.data_source = "csv"
             return self._read_csv()
@@ -110,7 +112,8 @@ class DataIngestion:
                 self.data_source = "mongo"
                 return self._read_mongo()
             except Exception as e:
-                logging.warning("MongoDB is unavailable (%s); falling back to the CSV file.", str(e)[:200])
+                self.data_fallback_reason = f"MongoDB unavailable: {str(e)[:200]}"
+                logging.warning("%s; falling back to the CSV file.", self.data_fallback_reason)
                 self.data_source = "csv"
                 return self._read_csv()
         raise ValueError(f"{DATA_SOURCE_ENV_KEY} must be 'mongo', 'csv' or 'auto', got {source!r}")
@@ -136,6 +139,7 @@ class DataIngestion:
                 trained_file_path=self.config.training_file_path,
                 test_file_path=self.config.testing_file_path,
                 data_source=self.data_source,
+                data_fallback_reason=self.data_fallback_reason,
             )
             logging.info("Data ingestion artifact: %s", artifact)
             return artifact

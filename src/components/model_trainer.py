@@ -15,6 +15,7 @@ from src.entity.artifact_entity import DataTransformationArtifact, ModelTrainerA
 from src.entity.config_entity import ModelTrainerConfig
 from src.exception import SpamhamException
 from src.logger import logging
+from src.ml.dense import ToDense
 from src.ml.metric import calculate_metric
 from src.ml.text_preprocessing import clean_text
 from src.utils.main_utils import MainUtils
@@ -69,10 +70,13 @@ class ModelTrainer:
                     model_class = getattr(importlib.import_module(model_def["module"]), model_def["class"])
                     # memory=cache: the TF-IDF fit of each CV fold is computed once and
                     # reused by every parameter combination and every model.
-                    pipeline = Pipeline(
-                        [("tfidf", build_vectorizer(model_config.get("vectorizer"))), ("clf", model_class())],
-                        memory=self.config.cache_dir,
-                    )
+                    # A model may override TF-IDF settings and ask for dense input (GaussianNB only).
+                    vectorizer_params = {**(model_config.get("vectorizer") or {}), **(model_def.get("vectorizer") or {})}
+                    steps = [("tfidf", build_vectorizer(vectorizer_params))]
+                    if model_def.get("dense"):
+                        steps.append(("dense", ToDense()))
+                    steps.append(("clf", model_class()))
+                    pipeline = Pipeline(steps, memory=self.config.cache_dir)
                     param_grid = {f"clf__{k}": v for k, v in model_def["search_param_grid"].items()}
                     logging.info("Grid search for %s", model_def["class"])
                     search = GridSearchCV(pipeline, param_grid, **grid_params)

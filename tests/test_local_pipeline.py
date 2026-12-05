@@ -47,10 +47,10 @@ def make_dataset(n: int = 1600, seed: int = 0) -> pd.DataFrame:
 
 
 class FakeS3:
-    store, fail, fail_upload = {}, False, False
+    store, fail, fail_upload, fail_check = {}, False, False, False
 
     def s3_key_path_available(self, bucket_name, s3_key):
-        if FakeS3.fail:
+        if FakeS3.fail or FakeS3.fail_check:
             raise RuntimeError("AccessDenied (simulated)")
         return (bucket_name, s3_key) in FakeS3.store
 
@@ -73,7 +73,7 @@ class FakeSpamhamData:
 
 class PipelineTests(unittest.TestCase):
     def setUp(self):
-        FakeS3.store, FakeS3.fail, FakeS3.fail_upload = {}, False, False
+        FakeS3.store, FakeS3.fail, FakeS3.fail_upload, FakeS3.fail_check = {}, False, False, False
         FakeSpamhamData.frame = make_dataset()
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -144,6 +144,10 @@ class PipelineTests(unittest.TestCase):
             self.assertGreater(summary[key], 0.9, key)
         self.assertAlmostEqual(summary["test_micro_f1"], summary["test_accuracy"])
         self.assertEqual(set(summary["test_confusion_matrix"]), {"tn", "fp", "fn", "tp"})
+        import json
+        report = json.load(open(os.path.join(summary["artifact_dir"], "model_trainer", "training_report.json")))
+        self.assertEqual({m["model"] for m in report["model_comparison"]},
+                         {"MultinomialNB", "GaussianNB", "LinearSVC", "LogisticRegression"})
 
         pred = PredictionPipeline().run_pipeline(
             ["WINNER!! Claim your free prize of £5000 now, call 98765 or visit http://win1.example.com",
@@ -257,7 +261,7 @@ class DualBackendTests(unittest.TestCase):
     """STORAGE_BACKEND=both: AWS S3 + local folder; the local copy survives an AWS shutdown."""
 
     def setUp(self):
-        FakeS3.store, FakeS3.fail, FakeS3.fail_upload = {}, False, False
+        FakeS3.store, FakeS3.fail, FakeS3.fail_upload, FakeS3.fail_check = {}, False, False, False
         FakeSpamhamData.frame = make_dataset()
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -286,6 +290,7 @@ class DualBackendTests(unittest.TestCase):
         summary = self.run_training()
         self.assertTrue(summary["pushed"])
         self.assertEqual(summary["storage"], {"local": True, "s3": True, "s3_error": None})
+        self.assertEqual(summary["s3_state"], "absent")  # S3 was reachable and empty
         self.assertTrue(os.path.isfile(self.local_file()))
         self.assertEqual(len(FakeS3.store), 1)
         for key in ("test_macro_f1", "test_micro_f1", "test_confusion_matrix"):
@@ -315,12 +320,49 @@ class DualBackendTests(unittest.TestCase):
             def __init__(self):
                 raise Exception("Environment variable AWS_ACCESS_KEY_ID is not set.")
         with mock.patch("src.ml.model.s3_estimator.SimpleStorageService", NoCredentials):
-            # first run: S3 unreachable and no local model -> stop with a clear instruction
-            with self.assertRaisesRegex(SpamhamException, "STORAGE_BACKEND=local"):
-                self.run_training()
-            # the instructed fix works
-            with mock.patch.dict(os.environ, {"STORAGE_BACKEND": "local"}):
-                self.assertTrue(self.run_training()["pushed"])
+            summary = self.run_training()  # AWS is the main path, but a broken AWS must not stop the project
+        self.assertTrue(summary["pushed"])
+        self.assertEqual(summary["s3_state"], "unreachable")
+        self.assertTrue(summary["storage"]["local"])
+        self.assertFalse(summary["storage"]["s3"])
+        self.assertTrue(os.path.isfile(self.local_file()))
+
+    def test_s3_down_during_comparison_never_overwrites_s3(self):
+        self.run_training()                       # v1 is now in S3 and in the local folder
+        s3_before = dict(FakeS3.store)
+        os.remove(self.local_file())              # no local baseline either
+        FakeS3.fail_check = True                  # S3 cannot be checked, although uploads would still work
+        summary = self.run_training()
+        self.assertTrue(summary["pushed"])        # saved locally...
+        self.assertEqual(summary["s3_state"], "unreachable")
+        self.assertFalse(summary["storage"]["s3"])
+        self.assertIn("left untouched", summary["storage"]["s3_error"])
+        self.assertEqual(FakeS3.store, s3_before)  # ...but the S3 model, which may be better, was NOT overwritten
+        self.assertTrue(os.path.isfile(self.local_file()))
+
+    def test_empty_s3_is_seeded_from_an_existing_local_model(self):
+        # a model was trained before AWS was set up (local-only run) ...
+        with mock.patch.dict(os.environ, {"STORAGE_BACKEND": "local"}):
+            self.run_training()
+        self.assertEqual(FakeS3.store, {})
+        # ... now AWS works but is still empty: the same data gives no "better" model, yet S3 must get the model
+        summary = self.run_training()
+        self.assertFalse(summary["accepted"])
+        self.assertEqual(summary["s3_state"], "absent")
+        self.assertTrue(summary["storage"]["seeded_s3_from_local"])
+        self.assertEqual(len(FakeS3.store), 1)
+        again = self.run_training()               # S3 now holds it: nothing more to do
+        self.assertIsNone(again["storage"])
+
+    def test_seeding_never_overwrites_something_already_in_s3(self):
+        self.run_training()
+        s3_before = dict(FakeS3.store)
+        from src.cloud_storage.dual_storage import DualStorageService
+        from src.cloud_storage.local_storage import LocalStorageService
+        from src.constant.s3_bucket import TRAINING_BUCKET_NAME
+        service = DualStorageService(lambda: FakeS3(), LocalStorageService(self.model_dir))
+        self.assertFalse(service.seed_s3_from_local("spamham_model_v2.pkl", TRAINING_BUCKET_NAME)["seeded"])
+        self.assertEqual(FakeS3.store, s3_before)
 
     def test_nothing_is_lost_when_s3_is_up_but_empty_and_local_has_model(self):
         self.run_training()
@@ -371,6 +413,7 @@ class DataSourceTests(unittest.TestCase):
         with mock.patch.dict(os.environ, {"DATA_SOURCE": "auto"}):
             summary = self.run_training()
         self.assertEqual(summary["data_source"], "csv")
+        self.assertIn("SSL handshake", summary["data_fallback_reason"])
         self.assertEqual(DataSourceTests.MongoDown.calls, 1)
 
     def test_mongo_source_stays_strict(self):
@@ -378,11 +421,17 @@ class DataSourceTests(unittest.TestCase):
             with self.assertRaisesRegex(SpamhamException, "SSL handshake"):
                 self.run_training()
 
-    def test_default_source_is_mongo(self):
+    def test_default_is_mongodb_first_with_csv_only_as_fallback(self):
         env = {k: v for k, v in os.environ.items() if k != "DATA_SOURCE"}
         with mock.patch.dict(os.environ, env, clear=True):
-            with self.assertRaises(SpamhamException):
-                self.run_training()  # MongoDown raises -> proves MongoDB was the source
+            summary = self.run_training()
+        self.assertEqual(DataSourceTests.MongoDown.calls, 1)      # MongoDB was tried first
+        self.assertEqual(summary["data_source"], "csv")            # and only then the CSV
+        self.assertIsNotNone(summary["data_fallback_reason"])
+
+    def test_csv_source_reports_no_fallback_reason(self):
+        with mock.patch.dict(os.environ, {"DATA_SOURCE": "csv"}):
+            self.assertIsNone(self.run_training()["data_fallback_reason"])
 
     def test_missing_csv_and_bad_value_give_clear_errors(self):
         with mock.patch.dict(os.environ, {"DATA_SOURCE": "csv", "CSV_DATA_PATH": os.path.join(self.tmp.name, "nope.csv")}):
